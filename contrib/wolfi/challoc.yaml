@@ -38,7 +38,7 @@
 #     --signing-key melange.rsa --out-dir packages
 package:
   name: challoc
-  version: "0.1.0"
+  version: "0.1.3"
   epoch: 0
   description: A memory-safe, jemalloc-compatible malloc replacement for Wolfi and Chainguard OS
   copyright:
