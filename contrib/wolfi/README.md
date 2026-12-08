@@ -32,14 +32,15 @@ addition when it is.
 ## Source
 
 The pipeline's first step is `git-checkout` of
-`https://github.com/chainguard-project-theseus/challoc` at `v${{package.version}}`,
+`https://github.com/chainguard-project-theseus/challoc` at the tag
+`${{package.version}}` (release tags are bare versions, such as `0.2.0`),
 guarded by a build option: `--build-option local-source` skips it and
 builds the tree melange was given with `--source-dir` instead. The
-repository has no release tag and is not public (2026-09-20), so the
-`git-checkout` path has not been exercised and its `expected-commit`
-is the `main` commit the file was written against (`4a7d30c`); the Wolfi
-PR that carries the file sets the tag and its commit and drops the
-option if Wolfi's conventions prefer. The pipeline's second step checks
+`git-checkout` path has not been exercised here, and its
+`expected-commit` is a placeholder: the `main` commit the file was
+written against (`4a7d30c`). The Wolfi PR that carries the file sets the
+commit the tag points at and drops the option if Wolfi's conventions
+prefer. The pipeline's second step checks
 that `Cargo.toml`'s version equals `package.version` and that
 `src/api/mallctl.rs`'s `VERSION_STR` starts with `vars.jemalloc-version`
 (5.3.0), so a bump in either place fails the build until the YAML follows.

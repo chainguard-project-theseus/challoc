@@ -103,9 +103,9 @@ pipeline:
     if: ${{options.local-challoc.enabled}} == 'false'
     with:
       repository: https://github.com/chainguard-project-theseus/challoc
-      tag: v${{vars.challoc-version}}
-      # No release tag yet (2026-09-20): the main commit this definition
-      # was written against. The Wolfi PR sets the tag and its commit.
+      tag: ${{vars.challoc-version}}
+      # Placeholder: the main commit this definition was written against,
+      # not the tag's. The Wolfi PR sets the commit the tag points at.
       expected-commit: 5a1e715bca2f11402b998a18664016a47fa5a938
       destination: challoc
 

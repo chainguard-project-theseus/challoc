@@ -79,10 +79,10 @@ pipeline:
     if: ${{options.local-source.enabled}} == 'false'
     with:
       repository: https://github.com/chainguard-project-theseus/challoc
-      tag: v${{package.version}}
-      # The repository has no release tag yet (2026-09-20): this is the
-      # main commit the definition was written against. The Wolfi PR that
-      # carries this file sets the tag and its commit.
+      tag: ${{package.version}}
+      # Placeholder: the main commit this definition was written against,
+      # not the tag's. The Wolfi PR that carries this file sets the commit
+      # the tag points at.
       expected-commit: 4a7d30caedf898f23f100210d0e2770d59901fee
 
   - name: Check the tree matches the package version
