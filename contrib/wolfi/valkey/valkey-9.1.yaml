@@ -63,7 +63,7 @@ package:
 vars:
   # The challoc release built into /usr/lib/valkey (contrib/wolfi/challoc.yaml
   # carries the same version for the system packages; keep them together).
-  challoc-version: "0.1.0"
+  challoc-version: "0.2.0"
   rust-version: "1.98"
   # What valkey-server --version and INFO memory's mem_allocator report:
   # "jemalloc-" JEMALLOC_VERSION_{MAJOR,MINOR,BUGFIX} "-challoc" from
