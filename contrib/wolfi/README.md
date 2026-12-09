@@ -32,14 +32,15 @@ addition when it is.
 ## Source
 
 The pipeline's first step is `git-checkout` of
-`https://github.com/chainguard-project-theseus/challoc` at `v${{package.version}}`,
+`https://github.com/chainguard-project-theseus/challoc` at the tag
+`${{package.version}}` (release tags are bare versions, such as `0.2.0`),
 guarded by a build option: `--build-option local-source` skips it and
 builds the tree melange was given with `--source-dir` instead. The
-repository has no release tag and is not public (2026-09-20), so the
-`git-checkout` path has not been exercised and its `expected-commit`
-is the `main` commit the file was written against (`4a7d30c`); the Wolfi
-PR that carries the file sets the tag and its commit and drops the
-option if Wolfi's conventions prefer. The pipeline's second step checks
+`git-checkout` path has not been exercised here, and its
+`expected-commit` is a placeholder: the `main` commit the file was
+written against (`4a7d30c`). The Wolfi PR that carries the file sets the
+commit the tag points at and drops the option if Wolfi's conventions
+prefer. The pipeline's second step checks
 that `Cargo.toml`'s version equals `package.version` and that
 `src/api/mallctl.rs`'s `VERSION_STR` starts with `vars.jemalloc-version`
 (5.3.0), so a bump in either place fails the build until the YAML follows.
@@ -109,7 +110,7 @@ Notes learned the hard way:
   are about the config file's own license (`melange build --license`),
   not the package's.
 
-Output: `/out/packages/<arch>/{challoc,challoc-dev,challoc-jemalloc-compat}-0.1.0-r0.apk`
+Output: `/out/packages/<arch>/{challoc,challoc-dev,challoc-jemalloc-compat}-0.2.0-r0.apk`
 plus a signed `APKINDEX.tar.gz`. Installing them into a clean
 `cgr.dev/chainguard/wolfi-base` container:
 
@@ -134,9 +135,9 @@ outputs are in the results file.
 | challoc | soname | `readelf -d /usr/lib/libchalloc.so.0` has `Library soname: [libchalloc.so.0]` |
 | challoc | loads and runs | `ldd` clean; `LD_PRELOAD=/usr/lib/libchalloc.so.0 ls`, `... readelf -h` |
 | challoc | no link name in the runtime | `! [ -e /usr/lib/libchalloc.so ]` |
-| challoc-dev | pc file | `test/pkgconf`; `pkg-config --modversion challoc` = 0.1.0 |
+| challoc-dev | pc file | `test/pkgconf`; `pkg-config --modversion challoc` = 0.2.0 |
 | challoc-dev | link name | `readlink /usr/lib/libchalloc.so` = `libchalloc.so.0` |
-| challoc-dev | a consumer links and runs | `gcc $(pkg-config --cflags challoc) version.c $(pkg-config --libs challoc)` using `<challoc/jemalloc.h>` (`je_malloc`, `je_mallctl("version")`) and `challoc_version()`; `DT_NEEDED libchalloc.so.0`; prints `challoc_version=0.1.0 ... mallctl.version=5.3.0-0-gchalloc` |
+| challoc-dev | a consumer links and runs | `gcc $(pkg-config --cflags challoc) version.c $(pkg-config --libs challoc)` using `<challoc/jemalloc.h>` (`je_malloc`, `je_mallctl("version")`) and `challoc_version()`; `DT_NEEDED libchalloc.so.0`; prints `challoc_version=0.2.0 ... mallctl.version=5.3.0-0-gchalloc` |
 | challoc-dev | as-needed rule (design 13.6) | a program referencing nothing, linked with `$(pkg-config --libs challoc)`, still has `DT_NEEDED libchalloc.so.0`; by hand also the negative: with a plain `-lchalloc` Wolfi's gcc drops it (`scripts/check-needed.sh` says `MISSING`) |
 | challoc-jemalloc-compat | no missing dependency | `test/tw/ldd-check` on `libjemalloc.so`, `libjemalloc.so.2` |
 | challoc-jemalloc-compat | soname, link name | `Library soname: [libjemalloc.so.2]`; `readlink /usr/lib/libjemalloc.so` = `libjemalloc.so.2` |
@@ -399,7 +400,7 @@ gem in 3.4, built here because `libffi-dev` is in the environment):
 | linked the jemalloc way | `RbConfig::CONFIG["MAINLIBS"]` contains `-ljemalloc`; `readelf -d` on `ruby` and on `libruby.so.3.4.10` has `NEEDED [libjemalloc.so.2]` |
 | the file is the compat package's | `ldd ruby` resolves `libjemalloc.so.2 => /usr/lib/libjemalloc.so.2`; `apk info --who-owns /usr/lib/libjemalloc.so.2` names `challoc-jemalloc-compat`; `libjemalloc2` is not installed |
 | a running ruby maps exactly that file | `/proc/self/maps` filtered for `libjemalloc` = `/usr/lib/libjemalloc.so.2` |
-| the process's allocator says challoc | Fiddle: `mallctl("version")` = `5.3.0-0-gchalloc`, `challoc_version()` = `0.1.0`, `Fiddle::Handle::DEFAULT["malloc"] == Fiddle::Handle.new("libjemalloc.so.2")["malloc"]` (and `free`), `malloc_stats_print(NULL, NULL, NULL)` writes `Version: "5.3.0-0-gchalloc"` |
+| the process's allocator says challoc | Fiddle: `mallctl("version")` = `5.3.0-0-gchalloc`, `challoc_version()` = `0.2.0`, `Fiddle::Handle::DEFAULT["malloc"] == Fiddle::Handle.new("libjemalloc.so.2")["malloc"]` (and `free`), `malloc_stats_print(NULL, NULL, NULL)` writes `Version: "5.3.0-0-gchalloc"` |
 | it allocates | 40 k live medium objects (strings of 1..4 KiB, 12-entry hashes: what reaches `malloc` from Ruby's heap), three garbage bursts with `GC.start`, three forced full GCs (bench/ruby/gc_churn.rb's shape, cut down); `GC.stat[:count] >= 6`, the live set intact, RSS printed |
 
 ### Building and testing locally
