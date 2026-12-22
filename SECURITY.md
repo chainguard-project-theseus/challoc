@@ -8,11 +8,13 @@ and what is out of scope. `docs/hardening.md` has the exact windows and
 compares each property with jemalloc. `docs/design.md` section 14 is
 the design view.
 
-To report a vulnerability, email security@chainguard.dev. Don't open a
-public issue. Include the commit, the architecture, the
-kernel version and the `challoc_features()` line (or the `Kernel and
-CPU features:` line of `malloc_stats_print`). challoc has no releases
-yet, so fixes go to `main`.
+To report a vulnerability, select **Report a vulnerability** on this
+repository's [Security tab](https://github.com/chainguard-project-theseus/challoc/security/advisories/new),
+or email security@chainguard.dev. Please don't open a public issue.
+Include the commit, the architecture, the kernel version and the
+`challoc_features()` line (or the `Kernel and CPU features:` line of
+`malloc_stats_print`). challoc has no releases yet, so fixes go to
+`main`.
 
 ## Attacker model
 
