@@ -4998,7 +4998,8 @@ huge and class purges hand it.
 
 ```rust
 // purge.rs: the one place a batch's ranges reach `madvise`; it returns
-// whether `madvise` took the range (`false` on `EINVAL`, `mlock`ed pages).
+// whether `madvise` took the range (`false` on `EINVAL`, `mlock`ed pages,
+// and on `ENOSYS`, a kernel without `madvise`).
 fn discard(addr: usize, len: usize, advice: Advice, Ghost(free): Ghost<spec_fn(int) -> bool>) -> bool
     requires
         frees(free, addr as int, len as int),
@@ -7074,7 +7075,7 @@ oldest member's first (new) step, or walks and returns one new step from
 and only follows a walk.
 
 A walk whose discard `madvise` refused (`mlock`ed
-memory) calls `Decayer::back_off(now)`, which stores `now +
+memory, or a kernel without `madvise`) calls `Decayer::back_off(now)`, which stores `now +
 DISCARD_RETRY_NS` (one second) in `retry_at`: no walk runs before it
 (`spec_walks` includes `now >= retry`), a call during it returns it, and a
 walk's deadline is the later of the next step and the back-off. A
@@ -7233,7 +7234,7 @@ when it was not), and `purge` is `over || pof`. `now` is its clock
 reading (`sys::now_coarse_ns().max(1)`), and `discarded` whether the run was
 discarded: the ghost `st == Purged`, which `free_run` sets
 only when `purge` holds and `purge::discard_one` of the run's whole
-range, `[addr, addr + n * page_size)`, returns true (a discard `madvise` refuses, on `mlock`ed pages, leaves the
+range, `[addr, addr + n * page_size)`, returns true (a discard `madvise` refuses, on `mlock`ed pages or on a kernel without `madvise`, leaves the
 run `Empty` and dirty instead of aborting). `at` and `len` are that
 range, `addr` and `n * page_size`.
 
@@ -7246,7 +7247,8 @@ merged in (below). A run not discarded lies in an `Empty` extent aged
 `now`, unless it merged into an `Empty` neighbour, whose age the merged
 extent keeps. A run above the cap, or freed while the flag read true, is
 discarded unless the kernel answered a discard `madvise` of a range
-holding its bytes with an error (pages the program `mlock`ed); a
+holding its bytes with an error (pages the program `mlock`ed, or a
+kernel without `madvise`); a
 discarded run's own range was answered with success. A refused run is
 kept the same way, for the decay walk or the next explicit purge to
 retry. This bounds the large-buffer return `docs/tuning.md`
@@ -7282,8 +7284,8 @@ What is proved and what is not:
   those arguments was answered so, not that the last one was, and a
   range can be both. A run above the cap that is kept may rest on a
   refusal from an earlier purge of a range holding it; the model keeps
-  no call history. `discard` returns false only on `EINVAL` and aborts
-  on any other errno, but `discard_refused` records only an error word,
+  no call history. `discard` returns false only on `EINVAL` and
+  `ENOSYS` and aborts on any other errno, but `discard_refused` records only an error word,
   not which.
 - Not constrained: the values of `cap` and the flag. `retain_max` and
   `purge_on_free` are plain atomics with no spec view (premises below).
@@ -7321,8 +7323,8 @@ token).
   side assumed). The
   discard step itself is verified (above).
 - `madvise` does what it is asked when it succeeds (the kernel
-  contract, a common premise); `EINVAL` leaves the range in place and
-  is reported, any other failure aborts in `discard`.
+  contract, a common premise); `EINVAL` and `ENOSYS` leave the range in
+  place and are reported, any other failure aborts in `discard`.
 - The huge lock's invariant (`huge::Inner`'s `LockSpec` impl), as for
   theorems 17 and 19.
 
@@ -7691,7 +7693,8 @@ bounds, and `Sink::write_str` (verified) keeps it.
   (`straddling_double_free`, `heap/flush.rs`; the class release's
   `double_free`/`invalid_free`), the program's earlier invalid free
   detected late. `purge::purge_all` (`purge.rs`) discards through
-  `discard`, which aborts when `madvise` fails.
+  `discard`, which aborts when `madvise` fails with any errno but
+  `EINVAL` and `ENOSYS`.
 - The first call of `nallocx`, `mallinfo`, `mallinfo2` or
   `challoc_features`, and of `mallctl` or `mallctlbymib` with a name or
   MIB that resolves (both resolve before `super::shared()`), runs init,
@@ -8815,7 +8818,7 @@ refuses, and `malloc_trim` returns 1 exactly when it discarded a byte.
 Stated per lock release, over a ghost record (`purge::Left`) the purges
 set themselves: when `purge::purge_all` or `purge_arena` returns, no
 class of an arena it visited had an `Empty` slab in the class lock value
-its purge released, except in a range `madvise` refused during the purge (`mlock`ed memory),
+its purge released, except in a range `madvise` refused during the purge (`mlock`ed memory, or any on a kernel without `madvise`),
 and the huge allocator had no `Empty` extent in the huge lock
 value its purge released except in such a range; the count returned
 is nonzero iff `madvise` took a byte and a flush reported it discarded,
@@ -8996,7 +8999,8 @@ How it is proved:
   hands over satisfies its invariant, which is what ties the empty set to
   the `Empty` slabs and the `Empty` list to the `Empty` extents.
 - `madvise` does what it is asked when it succeeds (a common premise);
-  `discard` reports `EINVAL` as a refusal and aborts on any other error.
+  `discard` reports `EINVAL` and `ENOSYS` as refusals and aborts on any
+  other error.
   `bytes` counts what `discard` reported taken, and `refused` what a
   flush reported refused: that the report is `discard`'s result is read
   from `Batch::flush`'s body, not stated in a contract. A refused range
@@ -10251,10 +10255,12 @@ called only at the test's listed sites):
   `huge_dirty_decay_ms:0`), and of the slabs and extents the tick's
   decay walks purge; `discard` requires
   `may_abort_kernel()` for it. It aborts only
-  on an errno other than `EINVAL`: `madvise` fails with `EINVAL` on
-  pages the program locked (`mlock`, `mlockall(MCL_FUTURE)`), and the
+  on an errno other than `EINVAL` and `ENOSYS`: `madvise` fails with
+  `EINVAL` on pages the program locked (`mlock`, `mlockall(MCL_FUTURE)`)
+  and with `ENOSYS` on a kernel without it, and the
   range stays `Empty` and dirty, to be retried, so a valid program
-  that locks its memory does not abort its free here. What is left,
+  that locks its memory, or runs on such a kernel, does not abort its
+  free here. What is left,
   `ENOMEM` (part of one of the allocator's reservations unmapped) or
   `EPERM` (the program sealed the allocator's free memory), is a
   program that touched memory it does not own; that a valid program

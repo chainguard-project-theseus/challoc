@@ -1615,8 +1615,9 @@ impl Huge {
         // survivor is the `Empty` participant with the oldest `dirty_at`
         // (it keeps its place in the FIFO list), else `d`; the other
         // descriptors go back to `meta`. A neighbour whose discards are
-        // refused (locked pages) absorbs the run all the same, which then
-        // stays dirty with it until the unlock or a reuse (design 8).
+        // refused (locked pages, no `madvise`) absorbs the run all the same,
+        // which then stays dirty with it until the unlock or a reuse
+        // (design 8).
         let pred = g.free_before(page);
         let succ = g.free_after(page + n);
         let ghost m = Merge {

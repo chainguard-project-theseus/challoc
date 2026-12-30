@@ -156,8 +156,8 @@ fn an_unmapped_range_aborts() {
     });
 }
 
-/// Any errno but `EINVAL` (the refusal of locked pages) aborts:
-/// here `EPERM`, `MADV_DONTNEED` on a sealed read-only range (Linux 6.10
+/// Any errno but the refusals, `EINVAL` (locked pages) and `ENOSYS` (a
+/// kernel without `madvise`), aborts: here `EPERM`, `MADV_DONTNEED` on a sealed read-only range (Linux 6.10
 /// and later; a skip without `mseal`). In a fork child: the sealed page
 /// can never be unmapped.
 #[test]
