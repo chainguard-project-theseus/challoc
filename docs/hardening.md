@@ -187,7 +187,7 @@ its fresh slabs a run at a time, up to the next guard slab and at most
 512 KiB (design section 5), so the slabs between its newest slab and the
 end of the run are read-write before they are handed out: less than
 512 KiB (up to 7 of the 64 KiB slabs) with guards on, up to 512 KiB with
-guards off (every kernel below 6.13). A linear overflow off the newest
+guards off (every kernel below 6.13, or built without `madvise`). A linear overflow off the newest
 slab therefore runs into that committed, unused memory and faults only
 at the run's end (the guard slab, or the uncommitted slab after the
 run), where with one commit per slab it faulted at the next slab. Those
@@ -267,7 +267,7 @@ count, since a stale pointer or an underflow from the live run above (a
 freed run's guard goes with it) can have written it since. The caller
 clears instead under 16 KiB (`REDISCARD_MIN`, where the `madvise` costs
 more than the clear), when the kernel refuses the call (`mlock`ed
-pages), after any lazy `MADV_FREE` purge (the extent may still be
+pages; without `madvise` no extent is ever `Purged`), after any lazy `MADV_FREE` purge (the extent may still be
 resident, and discarding it would make every reuse fault it back), and
 for a dirty (`Empty`) extent. jemalloc 5.3 always clears a small
 allocation from the tcache.

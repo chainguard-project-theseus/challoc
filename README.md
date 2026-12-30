@@ -245,6 +245,7 @@ features:` (`docs/design.md` section 17).
 | Feature (report key)         | Provided by | Used for                                   | Fallback                          |
 |------------------------------|-------------|--------------------------------------------|-----------------------------------|
 | `AT_PAGESZ` (`page_size`)    | kernel      | Slab, mapping and purge granularity; 16 and 64 KiB pages give the 512..1024-byte classes page-sized slabs | None needed |
+| `madvise` | every kernel not built without `CONFIG_ADVISE_SYSCALLS` | Returns freed memory to the kernel; the guard and huge page rows below | Freed memory stays resident and is reused; those rows' fallbacks, and `thp:never` cannot opt out of a THP-`always` host |
 | `MADV_GUARD_INSTALL` (`guard_install`) | kernel 6.13 | Guard slabs and guards after huge runs | `PROT_NONE` page after huge runs; no guard slabs |
 | `mseal` (`mseal`)            | kernel 6.10 | Seals the never-committed parts of the reservations (the gaps around class regions, the slack around the huge and metadata regions) at init | Skip (also when seccomp filters it, as Docker's default profile does) |
 | `PR_SET_VMA_ANON_NAME` (`anon_name`) | kernel 5.17 | Named heap mappings in `/proc/pid/maps` | Skip |

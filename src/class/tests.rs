@@ -3354,6 +3354,74 @@ fn the_walk_closes_pages_along_the_decay_curve() {
     assert_eq!(pg.closed_unheld(Tracked::assume_new()), 0);
 }
 
+/// Slab pages, a refused discard (a page `mlock`ed: `EINVAL`): the page
+/// stays open while the slab's other closable pages close, and the walk
+/// holds the class's next one off for `DISCARD_RETRY_NS`, not a curve
+/// step. An explicit purge retries within the back-off and, refused too,
+/// holds no walk off: once unlocked, the next one closes the page.
+#[test]
+fn a_page_whose_discard_fails_stays_open_and_backs_the_walk_off() {
+    let env = Env::new();
+    let c = small_class();
+    let cs = env.class(c, 0);
+    let view = cs.table().page_view();
+    if view.pages < 3 {
+        crate::testutil::skip(
+            "a_page_whose_discard_fails_stays_open_and_backs_the_walk_off",
+            "no slab of a paged class spans three pages at this page size",
+        );
+        return;
+    }
+    let n = view.nslots;
+    let mut held: Vec<*mut u8> = Vec::new();
+    while held.len() < n {
+        let (q, _) = env.claim(cs, n - held.len());
+        held.extend(q);
+    }
+    let (s0, _) = cs.locate(held[0]);
+    let locked = env.regions.slab_addr(c, s0) + view.pg;
+    if !crate::testutil::mlock_or_skip(
+        "a_page_whose_discard_fails_stays_open_and_backs_the_walk_off",
+        locked,
+        view.pg,
+    ) {
+        return;
+    }
+    // Keep slot 0 only: every page but the first is closable.
+    cs.release(&held[1..]);
+    let pg = cs.table().pages(s0).unwrap();
+    let period = 1_000_000_000u64;
+    let t0 = 5_000_000_000u64;
+    close_pages_t(cs, t0, period, false);
+    let t1 = t0 + period;
+    let retry = t1 + crate::purge::DISCARD_RETRY_NS;
+    let closable = ((1u32 << view.pages) - 1) as u16 & !1;
+    assert_eq!(close_pages_t(cs, t1, period, false), Some(retry));
+    assert_eq!(
+        pg.closed_unheld(Tracked::assume_new()),
+        closable & !2,
+        "all but the locked page closed"
+    );
+    // No walk along the curve until the back-off ends.
+    assert_eq!(close_pages_t(cs, retry - 1, period, false), Some(retry));
+    // An explicit purge tries the page within it, is refused, and sets no
+    // back-off: the next walk along the curve is due at once.
+    let failed = crate::purge::failed_discards().0;
+    let t2 = t1 + period / 2;
+    close_pages_t(cs, t2, 0, true);
+    assert!(
+        crate::purge::failed_discards().0 > failed,
+        "the explicit purge did not try the locked page"
+    );
+    assert_eq!(pg.closed_unheld(Tracked::assume_new()), closable & !2);
+    // SAFETY: the page this test locked above; `munlock` only unpins it.
+    unsafe { libc::munlock(locked as *const _, view.pg) };
+    assert_eq!(close_pages_t(cs, t2 + 1, period, false), None);
+    assert_eq!(pg.closed_unheld(Tracked::assume_new()), closable);
+    cs.release(&held[..1]);
+    assert_eq!(pg.closed_unheld(Tracked::assume_new()), 0);
+}
+
 /// Slab pages: `cs`'s `closed_slots`, under the class lock.
 fn closed_slots_t(cs: &ClassState) -> usize {
     let g = cs.inner.lock(Tracked::assume_new(), Tracked::assume_new());

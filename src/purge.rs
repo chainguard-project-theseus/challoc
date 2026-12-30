@@ -8,7 +8,8 @@
 //!   everywhere else, and always for an explicit purge ([`purge_all`], [`purge_arena`]). The flush reports
 //!   each range to the caller as discarded or not, and the caller changes
 //!   state only for the discarded ones: a range `madvise` refuses (`EINVAL`
-//!   on `mlock`ed pages) stays `Empty`, dirty and never assumed zero, and
+//!   on `mlock`ed pages, `ENOSYS` on a kernel without `madvise`) stays
+//!   `Empty`, dirty and never assumed zero, and
 //!   is counted in [`failed_discards`] instead of [`discarded_bytes`]. The
 //!   next explicit purge retries it; a decay walk that hit one backs its
 //!   owner off for [`DISCARD_RETRY_NS`] ([`Decayer::back_off`]). Any
@@ -77,8 +78,9 @@ verus! {
 pub const MAX_BATCH: usize = 64;
 
 /// How long a decay walk whose discard failed holds its owner's next walk
-/// off ([`Decayer::back_off`]): the memory is most likely locked, and a
-/// zero or short period would otherwise retry it at every tick.
+/// off ([`Decayer::back_off`], `ClassState::close_pages`): the memory is
+/// most likely locked, or the kernel has no `madvise`, and a zero or
+/// short period would otherwise retry it at every tick.
 pub const DISCARD_RETRY_NS: u64 = 1_000_000_000;
 
 /// `lazy_band` (default false): `MADV_FREE` under the headroom band, an
@@ -2310,7 +2312,8 @@ pub ghost struct Left {
     pub extents: ISet<int>,
     /// `(arena, class, slab)` of every slab of a range `madvise` refused in
     /// the purge (a flush reported it not discarded), `Empty` when the
-    /// refusal was reported: memory the program locked (`mlock`).
+    /// refusal was reported: memory the program locked (`mlock`), or any
+    /// on a kernel without `madvise`.
     pub refused: ISet<(int, int, int)>,
     /// The addresses of the descriptors of the extents of a range
     /// `madvise` refused in the purge, `Empty` when the refusal was
@@ -2967,11 +2970,13 @@ proof fn lemma_refused_inside(addr: int, len: int, at: int, l: int)
 /// or a class region outside its guard slabs, so never metadata
 /// ([`theorem_purge_well_formed`]); the page-alignment check never fails.
 /// Whether the kernel took it: on a refusal (`EINVAL` for a
-/// range with `mlock`ed pages, under `mlockall` every range) the pages
+/// range with `mlock`ed pages, under `mlockall` every range; `ENOSYS`
+/// for every range on a kernel without `madvise`, one built without
+/// `CONFIG_ADVISE_SYSCALLS`) the pages
 /// keep their contents, or some of them do (Linux applies the advice to
-/// the VMAs before the one it refuses). Every supported kernel has
-/// `MADV_FREE` (design 17), so `EINVAL` is never an unknown advice. Any
-/// other errno aborts: `ENOMEM` (part
+/// the VMAs before the one it refuses). Every supported kernel with
+/// `madvise` has `MADV_FREE` (design 17), so `EINVAL` is never an unknown
+/// advice. Any other errno aborts: `ENOMEM` (part
 /// of the range not mapped) means one of our reservations is gone,
 /// `EPERM` that the program sealed our free memory, and anything else is
 /// unexplained.
@@ -3007,7 +3012,7 @@ fn discard(addr: usize, len: usize, advice: Advice, Ghost(free): Ghost<Bytes>) -
     // the caller holds free (the `Batch` invariant).
     match unsafe { sys::madvise(addr, len, advice) } {
         Ok(()) => true,
-        Err(e) if e.0 == sys::Errno::EINVAL.0 => false,
+        Err(e) if e.0 == sys::Errno::EINVAL.0 || e.0 == sys::Errno::ENOSYS.0 => false,
         Err(e) => sys::abort_kernel(format_args!("purge: madvise({advice}) of {addr:#x}+{len:#x} failed: {e}")),
     }
 }

@@ -850,6 +850,22 @@ ctests! {
         CTest { prog: "mlock_purge", args: &["decay"], conf: Some("abort_conf:true,background_thread:false,dirty_decay_ms:100"), ..BASE },
         CTest { prog: "mlock_purge", args: &["background"], conf: Some("abort_conf:true,background_thread:true,dirty_decay_ms:100"), ..BASE },
     ];
+    /// `tests/c/no_madvise.c`: a kernel without `madvise` (a seccomp
+    /// filter answers `ENOSYS` to every call, from before init). Small,
+    /// large and huge blocks, `malloc_trim(0)`, the purge at free time,
+    /// `calloc` over dirty memory, `realloc`, threads and fork work, in the
+    /// default configuration and under the keys that add `madvise` calls;
+    /// a huge run still ends in a guard; the decay walks, from the slow
+    /// path and the background thread, back off when refused.
+    c_no_madvise => [
+        CTest { prog: "no_madvise", args: &["mixed"], conf: Some("abort_conf:true"), stdout_has: &["guard_install=no"], ..BASE },
+        CTest { prog: "no_madvise", args: &["mixed"], conf: Some("abort_conf:true,dirty_decay_ms:0,huge_dirty_decay_ms:0"), ..BASE },
+        CTest { prog: "no_madvise", args: &["mixed"], conf: Some("abort_conf:true,thp:always"), ..BASE },
+        CTest { prog: "no_madvise", args: &["mixed"], conf: Some("abort_conf:true,guards:false,lazy_band:true"), ..BASE },
+        CTest { prog: "no_madvise", args: &["guard"], conf: Some("abort_conf:true"), ..BASE },
+        CTest { prog: "no_madvise", args: &["decay"], conf: Some("abort_conf:true,background_thread:false,dirty_decay_ms:100"), ..BASE },
+        CTest { prog: "no_madvise", args: &["background"], conf: Some("abort_conf:true,background_thread:true,dirty_decay_ms:100"), ..BASE },
+    ];
     /// `tests/c/lazy_bg.c`: the lazy background thread under the default
     /// configuration (design 8.1). A small workload stays single-threaded
     /// and can unshare a user namespace; a burst starts the thread and it

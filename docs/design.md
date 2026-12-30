@@ -1301,7 +1301,10 @@ shape (`purge.rs`, `purge/curve.rs`, `class/decay.rs`):
 - A discard can fail: `madvise` refuses `MADV_DONTNEED` and `MADV_FREE`
   with `EINVAL` on a range holding `mlock`ed pages (every range of a
   region `mlockall` has locked: under `MCL_FUTURE` called before init,
-  or `MCL_CURRENT`; section 7). The memory changes state only after its range
+  or `MCL_CURRENT`; section 7), and every call with `ENOSYS` on a kernel
+  without `madvise` (built without `CONFIG_ADVISE_SYSCALLS`), where
+  challoc returns no freed memory to the kernel: it stays resident and
+  is reused. The memory changes state only after its range
   is discarded, so a refused slab or extent stays `Empty` (dirty, its
   age kept, never assumed zero), as jemalloc keeps an extent dirty when
   its purge hook fails. A refused merged range is issued again page
@@ -1318,8 +1321,14 @@ shape (`purge.rs`, `purge/curve.rs`, `class/decay.rs`):
   (`purge::DISCARD_RETRY_NS`) whatever the period, so locked memory under
   a zero period is not retried at every tick. The back-off holds the
   owner's other `Empty` memory too: a class (or the huge tier) with
-  locked memory left `Empty` walks once a second, not once a step. Only
-  `EINVAL` is a refusal: any other errno is a heap inconsistency and
+  locked memory left `Empty` walks once a second, not once a step. The
+  walk that closes the free pages of partial slabs
+  (`ClassState::close_pages`) backs off by the same second after a
+  refusal: a refused page reopens and stays the oldest, so each step
+  would otherwise retry every such page, one call each. An explicit
+  purge that is refused sets no back-off in any of them. Only
+  `EINVAL` and `ENOSYS` are refusals: any other errno is a heap
+  inconsistency and
   aborts, `ENOMEM` (a range not mapped: a reservation is gone) and
   `EPERM` (the program sealed free memory of ours) included.
 - A huge extent is one range, refused whole (its unlocked part included).
@@ -2493,7 +2502,8 @@ table is decided at build time.
 |---|---|---|---|
 | Page size (`AT_PAGESZ`) | kernel, the auxiliary vector | the granularity of every mapping, slab and purge (4, 16 or 64 KiB; page-sized slabs, section 3) | none: init aborts without it |
 | `MADV_GUARD_INSTALL` | kernel 6.13 | guard slabs between slabs and guards after huge runs (sections 5, 7) | a `PROT_NONE` page after huge runs; no guard slabs |
-| `MADV_FREE` | every supported kernel (4.5+) | lazy purges under 70% of a known cgroup limit with `lazy_band` (sections 8, 11) | not needed; `MADV_DONTNEED` everywhere else |
+| `madvise` | every supported kernel not built without `CONFIG_ADVISE_SYSCALLS` | purges (section 8) and every `MADV_*` use in this table | not probed: a purge answered `ENOSYS` leaves the memory dirty, resident and reused (section 8), so RSS stays near its peak; a `PROT_NONE` page after huge runs, no guard slabs; no huge page advice, so on a THP `always` host `thp:never` cannot keep the slab and metadata regions off huge pages |
+| `MADV_FREE` | every supported kernel with `madvise` (4.5+) | lazy purges under 70% of a known cgroup limit with `lazy_band` (sections 8, 11) | not needed; `MADV_DONTNEED` everywhere else |
 | `mseal` | kernel 6.10, not filtered by seccomp | seals the never-committed ranges of the reservations at init (section 10 step 5) | skip; `Sealed ranges: 0 of N` |
 | `PR_SET_VMA_ANON_NAME` | kernel 5.17 with `CONFIG_ANON_VMA_NAME` | named `challoc:*` mappings in `/proc/pid/maps` | skip |
 | rseq registration | glibc 2.44's registered area (`__rseq_size`, `__rseq_offset`, `__rseq_flags`, and the area's own `cpu_id`; `rseq::probe`) | the feature line's `rseq` and `rseq_size` words, nothing else | `rseq=no rseq_size=0` without a registration (`glibc.pthread.rseq=0`, a kernel without `CONFIG_RSEQ`) |

@@ -197,8 +197,11 @@ kernels and 4 pages on 16 KiB pages. Out of scope:
      so a slot that also overlaps an already closed page is not counted
      again. The slab joins `closed`.
 
-  A refused discard (`EINVAL`, `mlock`ed pages) reopens `p` and keeps its
-  age, as an `Empty` slab stays `Empty` (design 8).
+  A refused discard (`EINVAL`, `mlock`ed pages; `ENOSYS`, a kernel
+  without `madvise`) reopens `p` and keeps its age, as an `Empty` slab
+  stays `Empty`. After a walk along the curve that was refused, the
+  class's next one waits for `purge::DISCARD_RETRY_NS` (design 8); an
+  explicit purge sets no such wait.
 - **A claim checks `open` on both sides of its `fetch_or`** (the
   lock-free part of a refill, design 5):
   1. `m = open.load(acquire)`, and `want = !word & slab_mask &
@@ -420,7 +423,7 @@ refill and flush pairs: 3 to 24 us per `cap / 2` (about 500) allocations,
     already has since #576: it requires `may_syscall`, `may_abort() ||
     valid_aborts()` and `may_abort_corrupt()`, and takes class locks for
     `lowest_partial` and `bin_stats`. The walk reaches no abort beyond
-    these. A refused discard (`EINVAL`) reopens the page without
+    these. A refused discard (`EINVAL`, `ENOSYS`) reopens the page without
     aborting. Any other errno of the discard is a resource failure,
     `kernel_aborts`, inside `valid_aborts`, as for every discard
     (design 8). `theorem_defrag_hint_aborts_only_in_its_gc` extends to

@@ -25,7 +25,7 @@ use crate::layout::pages::OpenView;
 use crate::lock::LockOrder;
 #[cfg(verus_keep_ghost)]
 use crate::lock::rank_class;
-use crate::purge::{Curve, STEPS};
+use crate::purge::{Curve, DISCARD_RETRY_NS, STEPS};
 use crate::slab::SlabPages;
 use core::sync::atomic::Ordering;
 use vstd::prelude::*;
@@ -325,7 +325,9 @@ impl ClassState {
     /// closed: it does not when the page's slots would leave a claim's
     /// reservation short, when a claim got one of them first, or when the
     /// kernel refused the discard; the page is open again then. Returns the
-    /// slots it hid (0 when it did not close it).
+    /// slots it hid (0 when it did not close it), `None` when the kernel
+    /// refused the discard, for which [`close_pages`](ClassState::close_pages)
+    /// backs off.
     ///
     /// 1. The mask bit (`SlabPages::set_pages`, `Release`): a claim that
     ///    reads the mask from now on takes nothing on the page.
@@ -337,7 +339,7 @@ impl ClassState {
     /// 4. `closed_slots` up by the slots that were open and are closed
     ///    now: a straddling slot whose other page is closed already does
     ///    not count twice.
-    fn close_page(&self, g: &mut Inner, slab: usize, pg: &SlabPages, v: OpenView, p: usize, stamp: u64) -> (r: usize)
+    fn close_page(&self, g: &mut Inner, slab: usize, pg: &SlabPages, v: OpenView, p: usize, stamp: u64) -> (r: Option<usize>)
         requires
             self.is_process(),
             crate::sys::may_abort() || crate::sys::valid_aborts(),
@@ -362,7 +364,7 @@ impl ClassState {
         let n_new = v.with_closed(new).closed_slots();
         // The reservation bound `take` rests on: `live + closed <= nslots`.
         if live > v.nslots - n_new {
-            return 0;
+            return Some(0);
         }
         // Step 1.
         self.set_pages_locked(g, pg, slab, new, stamp);
@@ -385,12 +387,12 @@ impl ClassState {
         }
         if busy {
             self.set_pages_locked(g, pg, slab, v.closed, stamp);
-            return 0;
+            return Some(0);
         }
         // Step 3.
         let Some((a, len)) = t.page_range(slab, p) else {
             self.set_pages_locked(g, pg, slab, v.closed, stamp);
-            return 0;
+            return Some(0);
         };
         proof {
             let (c, pu) = (v.closed, p as u16);
@@ -405,10 +407,11 @@ impl ClassState {
             ) by {}
         }
         if !crate::purge::discard_one(a, len, Ghost(closed_page(new, p as u16, a as int, len as int))) {
-            // Refused (`EINVAL`, `mlock`ed pages): the page reopens and keeps
-            // its age, as a refused `Empty` slab stays `Empty`.
+            // Refused (`EINVAL`, `mlock`ed pages; `ENOSYS`, no `madvise`):
+            // the page reopens and keeps its age, as a refused `Empty` slab
+            // stays `Empty`.
             self.set_pages_locked(g, pg, slab, v.closed, stamp);
-            return 0;
+            return None;
         }
         // Step 4.
         let ghost g0 = *g;
@@ -418,7 +421,7 @@ impl ClassState {
         proof {
             lemma_walk_frame(self, g0, *g);
         }
-        hid
+        Some(hid)
     }
 
     /// A slab about to become `Empty` (`on_live_zero`) leaves `curslabs`:
@@ -564,7 +567,12 @@ impl ClassState {
     /// (`all`), every closable page of every partial slab at once. Returns
     /// the next deadline while closable pages are left (a curve step on),
     /// none otherwise; the walk's own gate stays a step ahead while the
-    /// class has partial slabs.
+    /// class has partial slabs. A walk along the curve whose discard was
+    /// refused holds the next one off for `purge::DISCARD_RETRY_NS`, as
+    /// `purge_curve` does: its pages stay the oldest, so every step would
+    /// retry each of them. An explicit purge that was refused does not:
+    /// the next walk along the curve is due at once, as after any explicit
+    /// purge, and sets the back-off if it is refused too.
     #[verifier::spinoff_prover]
     pub fn close_pages(&self, now: u64, decay_ns: u64, all: bool, Tracked(ord): Tracked<&mut LockOrder>) -> (r: Option<u64>)
         requires
@@ -629,7 +637,7 @@ impl ClassState {
                 total <= nf * 16,
                 weighted <= total * 0xffff_ffff,
                 forall|k: int| 0 <= k < STEPS ==> #[trigger] counts[k] <= total,
-                forall|j: int| 0 <= j < nf ==> #[trigger] g@.partial.map@.contains(found[j].slab as nat)
+                forall|j: int| 0 <= j < nf ==> g@.partial.map@.contains((#[trigger] found[j]).slab as nat)
                     && found[j].slab < self.spec_nslabs() && found[j].step < STEPS,
                 next matches Some(x) ==> x < self.spec_nslabs() && g@.partial.map@.contains(x as nat),
             decreases
@@ -708,7 +716,7 @@ impl ClassState {
                         let ghost f0 = found;
                         found[nf] = Found { slab: s as u32, pages: cand, step: step as u8 };
                         proof {
-                            assert forall|j: int| 0 <= j < nf + 1 implies #[trigger] g@.partial.map@.contains(found[j].slab as nat)
+                            assert forall|j: int| 0 <= j < nf + 1 implies g@.partial.map@.contains((#[trigger] found[j]).slab as nat)
                                 && found[j].slab < self.spec_nslabs() && found[j].step < STEPS by {
                                 if j < nf {
                                     assert(found[j] == f0[j]);
@@ -732,7 +740,7 @@ impl ClassState {
             next = g.partial.map.lowest_set_from(s + 1);
             proof {
                 assert(g@.partial == gp);
-                assert forall|j: int| 0 <= j < nf implies #[trigger] g@.partial.map@.contains(found[j].slab as nat)
+                assert forall|j: int| 0 <= j < nf implies g@.partial.map@.contains((#[trigger] found[j]).slab as nat)
                     && found[j].slab < self.spec_nslabs() && found[j].step < STEPS by {
                     if j < nfh {
                         assert(found[j] == fh[j]);
@@ -751,6 +759,9 @@ impl ClassState {
         // and all but the lowest `keep` of the cut's step.
         let allow = if hinted { 0 } else { Curve::allowance(weighted) };
         let mut left = total > 0;
+        // Set by the curve's pass only: a refused explicit purge (pass 1)
+        // sets no back-off.
+        let mut refused = false;
         if total > allow {
             // Hinted: every closable page in a step from 1 on closes.
             let (cut, mut keep) = if hinted { (1, 0) } else { cut_of(&counts, total - allow) };
@@ -767,7 +778,7 @@ impl ClassState {
                     v0.paged(),
                     nf <= WALK_SLABS,
                     i <= nf,
-                    forall|j: int| 0 <= j < nf ==> #[trigger] g@.partial.map@.contains(found[j].slab as nat)
+                    forall|j: int| 0 <= j < nf ==> g@.partial.map@.contains((#[trigger] found[j]).slab as nat)
                         && found[j].slab < self.spec_nslabs() && found[j].step < STEPS,
                 decreases nf - i,
             {
@@ -813,8 +824,13 @@ impl ClassState {
                                 }
                                 let (c, sp) = self.pages_locked(&g, pg, fs);
                                 let hid = self.close_page(&mut g, fs, pg, v0.with_closed(c), p, sp);
-                                if hid == 0 {
-                                    left = true;
+                                match hid {
+                                    Some(0) => left = true,
+                                    Some(_) => {},
+                                    None => {
+                                        left = true;
+                                        refused = true;
+                                    },
                                 }
                             } else {
                                 left = true;
@@ -824,7 +840,7 @@ impl ClassState {
                     }
                 }
                 proof {
-                    assert forall|j: int| 0 <= j < nf implies #[trigger] g@.partial.map@.contains(found[j].slab as nat)
+                    assert forall|j: int| 0 <= j < nf implies g@.partial.map@.contains((#[trigger] found[j]).slab as nat)
                         && found[j].slab < self.spec_nslabs() && found[j].step < STEPS by {
                         assert(g@.partial == part);
                     }
@@ -840,8 +856,15 @@ impl ClassState {
         // the deadline only while closable pages are left, so that partial
         // slabs alone neither keep a background thread awake nor start one.
         let step = curve.step_ns();
+        let wait = if refused && step < DISCARD_RETRY_NS {
+            DISCARD_RETRY_NS
+        } else if step == 0 {
+            1
+        } else {
+            step
+        };
         let next_due = if left || any {
-            now.saturating_add(if step == 0 { 1 } else { step })
+            now.saturating_add(wait)
         } else {
             0
         };

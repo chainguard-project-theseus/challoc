@@ -43,8 +43,8 @@
 //! 0's period or the huge tier's own `huge_dirty_decay_ms`, design 7) or a
 //! full purge ([`Huge::purge_empty`]). `Empty` extents sit in a FIFO list ordered by
 //! `dirty_at`, so purging walks it from the head; an extent whose discard
-//! fails (`mlock`ed pages) stays in its place, `Empty`, as does a run
-//! whose discard at free time fails.
+//! fails (`mlock`ed pages, or a kernel without `madvise`) stays in its
+//! place, `Empty`, as does a run whose discard at free time fails.
 //!
 //! Everything is under one futex lock: huge operations are rare compared to
 //! slab operations and each already costs at least one syscall.
